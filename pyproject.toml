@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[project]
+name = "flytetorch"
+version = "0.1.0"
+description = "Distributed training orchestration platform built on PyTorch DDP and Flyte"
+requires-python = ">=3.11"
+dependencies = [
+    "torch>=2.1",
+    "kubernetes>=28.0",
+    "flytekit>=1.10",
+    "click>=8.1",
+    "prometheus-client>=0.19",
+    "structlog>=23.2",
+    "pyyaml>=6.0",
+    "redis>=5.0",
+    "scipy>=1.11",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.1",
+    "mypy>=1.7",
+]
+
+[project.scripts]
+flytetorch = "flytetorch.cli.main:cli"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
