@@ -1,0 +1,120 @@
+{
+  "tasks": [
+    {
+      "id": "task-1",
+      "description": "Project scaffolding: directory structure, pyproject.toml, __init__.py files",
+      "files": [
+        "pyproject.toml",
+        "src/flytetorch/__init__.py",
+        "src/flytetorch/cli/__init__.py",
+        "src/flytetorch/orchestrator/__init__.py",
+        "src/flytetorch/profiler/__init__.py",
+        "src/flytetorch/evaluation/__init__.py",
+        "src/flytetorch/dataset/__init__.py",
+        "src/flytetorch/common/__init__.py"
+      ],
+      "test_file": "tests/unit/test_task_1_scaffolding.py",
+      "architecture_file": "architecture/task-1.md"
+    },
+    {
+      "id": "task-2",
+      "description": "Common utilities: structlog JSON logging and YAML config loading",
+      "files": [
+        "src/flytetorch/common/logging.py",
+        "src/flytetorch/common/config.py"
+      ],
+      "test_file": "tests/unit/test_task_2_common.py",
+      "architecture_file": "architecture/task-2.md"
+    },
+    {
+      "id": "task-3",
+      "description": "Distributed training orchestrator: TrainingSpec, DDP setup, fault tolerance, K8s scheduling",
+      "files": [
+        "src/flytetorch/orchestrator/spec.py",
+        "src/flytetorch/orchestrator/ddp.py",
+        "src/flytetorch/orchestrator/fault.py",
+        "src/flytetorch/orchestrator/k8s.py"
+      ],
+      "test_file": "tests/unit/test_task_3_orchestrator.py",
+      "architecture_file": "architecture/task-3.md"
+    },
+    {
+      "id": "task-4",
+      "description": "Training pipeline profiler: PyTorch hooks, Prometheus metrics, bottleneck analyzer",
+      "files": [
+        "src/flytetorch/profiler/hooks.py",
+        "src/flytetorch/profiler/metrics.py",
+        "src/flytetorch/profiler/analyzer.py",
+        "prometheus.yml"
+      ],
+      "test_file": "tests/unit/test_task_4_profiler.py",
+      "architecture_file": "architecture/task-4.md"
+    },
+    {
+      "id": "task-5",
+      "description": "Model evaluation pipeline: benchmark runner, A/B comparator, report generator",
+      "files": [
+        "src/flytetorch/evaluation/runner.py",
+        "src/flytetorch/evaluation/comparator.py",
+        "src/flytetorch/evaluation/report.py",
+        "benchmarks/default.yaml"
+      ],
+      "test_file": "tests/unit/test_task_5_evaluation.py",
+      "architecture_file": "architecture/task-5.md"
+    },
+    {
+      "id": "task-6",
+      "description": "Dataset pipeline manager: sharding, Redis-backed cache, content-addressable versioning",
+      "files": [
+        "src/flytetorch/dataset/sharding.py",
+        "src/flytetorch/dataset/cache.py",
+        "src/flytetorch/dataset/versioning.py"
+      ],
+      "test_file": "tests/unit/test_task_6_dataset.py",
+      "architecture_file": "architecture/task-6.md"
+    },
+    {
+      "id": "task-7",
+      "description": "CLI entrypoint: Click-based CLI with train, profile, evaluate, dataset, status subcommands",
+      "files": [
+        "src/flytetorch/cli/main.py"
+      ],
+      "test_file": "tests/unit/test_task_7_cli.py",
+      "architecture_file": "architecture/task-7.md"
+    },
+    {
+      "id": "task-8",
+      "description": "Flyte workflow definitions, Dockerfile, and docker-compose for local dev services",
+      "files": [
+        "workflows/training_pipeline.py",
+        "Dockerfile",
+        "docker-compose.yml"
+      ],
+      "test_file": "tests/unit/test_task_8_workflows.py",
+      "architecture_file": "architecture/task-8.md"
+    },
+    {
+      "id": "task-9",
+      "description": "CI pipeline (GitHub Actions) and integration test harness",
+      "files": [
+        ".github/workflows/ci.yml",
+        "tests/integration/test_k8s_training.py"
+      ],
+      "test_file": "tests/integration/test_k8s_training.py",
+      "architecture_file": "architecture/task-9.md"
+    },
+    {
+      "id": "task-10",
+      "description": "Documentation: README and architectural decision records (ADRs)",
+      "files": [
+        "README.md",
+        "docs/decisions/001-cloud-provider.md",
+        "docs/decisions/002-ddp-over-horovod.md",
+        "docs/decisions/003-python-only.md",
+        "docs/decisions/004-dataset-formats.md"
+      ],
+      "test_file": "tests/unit/test_task_10_docs.py",
+      "architecture_file": "architecture/task-10.md"
+    }
+  ]
+}
