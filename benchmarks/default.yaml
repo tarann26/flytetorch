@@ -1,0 +1,17 @@
+benchmarks:
+  - name: latency
+    metric_unit: ms
+    threshold: 100.0
+    description: "Model inference latency (p95)"
+  - name: accuracy
+    metric_unit: percent
+    threshold: 85.0
+    description: "Model accuracy on evaluation dataset"
+  - name: memory
+    metric_unit: MB
+    threshold: 2048.0
+    description: "Peak GPU memory usage during inference"
+
+evaluation:
+  num_runs: 5
+  warmup_runs: 2
