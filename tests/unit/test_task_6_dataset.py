@@ -177,7 +177,6 @@ class TestDatasetCache:
 
     def test_cache_namespace_isolation(self):
         """Two caches with different namespaces don't share keys."""
-        # Both caches share the same underlying mock store
         combined_store = {}
         client = MagicMock()
 
@@ -201,7 +200,6 @@ class TestDatasetCache:
         cache_a.set("key", b"data_a")
         cache_b.set("key", b"data_b")
 
-        # Namespace prefixing keeps them separate
         assert cache_a.get("key") == b"data_a"
         assert cache_b.get("key") == b"data_b"
 
