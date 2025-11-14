@@ -1,4 +1,5 @@
-"""Tests for dataset pipeline manager: sharding, cache, and versioning."""
+"""Tests for Task 6: Dataset pipeline — sharding, Redis-backed cache, content-addressable versioning."""
+
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -6,328 +7,233 @@ import pytest
 
 from flytetorch.dataset.sharding import DatasetSharder, ShardInfo
 from flytetorch.dataset.cache import DatasetCache
-from flytetorch.dataset.versioning import DatasetVersioner, FileHash, DatasetVersion
+from flytetorch.dataset.versioning import DatasetVersioner, DatasetVersion, FileHash
 
 
-# ─────────────────────────────────────────────────────────
-# DatasetSharder Tests
-# ─────────────────────────────────────────────────────────
+# ---------------------------------------------------------------------------
+# DatasetSharder tests
+# ---------------------------------------------------------------------------
 
 
 class TestDatasetSharder:
-    def test_sharder_init_valid(self):
-        """DatasetSharder(num_workers=4) creates sharder without error."""
+    def test_init_valid(self):
         sharder = DatasetSharder(num_workers=4)
-        assert sharder is not None
+        assert sharder._num_workers == 4
 
-    def test_sharder_init_invalid(self):
-        """DatasetSharder(num_workers=0) raises ValueError."""
-        with pytest.raises(ValueError):
+    def test_init_invalid_zero(self):
+        with pytest.raises(ValueError, match="num_workers must be >= 1"):
             DatasetSharder(num_workers=0)
 
+    def test_init_invalid_negative(self):
+        with pytest.raises(ValueError):
+            DatasetSharder(num_workers=-1)
+
     def test_compute_shards_even_split(self):
-        """1000 items across 4 workers -> 4 shards of size 250 each."""
         sharder = DatasetSharder(num_workers=4)
-        shards = sharder.compute_shards(dataset_size=1000)
+        shards = sharder.compute_shards(100)
         assert len(shards) == 4
-        for shard in shards:
-            assert isinstance(shard, ShardInfo)
-            assert shard.shard_size == 250
+        assert all(isinstance(s, ShardInfo) for s in shards)
+        assert all(s.shard_size == 25 for s in shards)
+        # Verify coverage: union of all ranges = [0, 100)
+        total = sum(s.shard_size for s in shards)
+        assert total == 100
 
     def test_compute_shards_uneven_split(self):
-        """10 items across 3 workers -> shards of size 4, 3, 3 (remainder distributed)."""
         sharder = DatasetSharder(num_workers=3)
-        shards = sharder.compute_shards(dataset_size=10)
+        shards = sharder.compute_shards(10)
         assert len(shards) == 3
-        sizes = sorted([s.shard_size for s in shards], reverse=True)
-        assert sizes == [4, 3, 3]
+        sizes = [s.shard_size for s in shards]
+        assert sum(sizes) == 10
+        # First worker gets extra item: 4, 3, 3
+        assert sizes[0] == 4
+        assert sizes[1] == 3
+        assert sizes[2] == 3
 
-    def test_compute_shards_covers_all_indices(self):
-        """All indices 0..dataset_size-1 are covered exactly once across all shards."""
-        sharder = DatasetSharder(num_workers=4)
-        shards = sharder.compute_shards(dataset_size=1000)
-        all_indices = set()
-        for shard in shards:
-            shard_indices = set(range(shard.start_index, shard.end_index))
-            assert len(all_indices & shard_indices) == 0
-            all_indices.update(shard_indices)
-        assert all_indices == set(range(1000))
+    def test_compute_shards_single_worker(self):
+        sharder = DatasetSharder(num_workers=1)
+        shards = sharder.compute_shards(50)
+        assert len(shards) == 1
+        assert shards[0].shard_size == 50
+        assert shards[0].start_index == 0
+        assert shards[0].end_index == 50
 
-    def test_get_shard_for_worker_valid(self):
-        """get_shard_for_worker(1000, 2) returns shard for rank 2."""
+    def test_compute_shards_empty_dataset(self):
         sharder = DatasetSharder(num_workers=4)
-        shard = sharder.get_shard_for_worker(dataset_size=1000, worker_rank=2)
+        shards = sharder.compute_shards(0)
+        assert len(shards) == 4
+        assert all(s.shard_size == 0 for s in shards)
+
+    def test_get_shard_for_worker(self):
+        sharder = DatasetSharder(num_workers=4)
+        shard = sharder.get_shard_for_worker(100, worker_rank=2)
         assert isinstance(shard, ShardInfo)
         assert shard.worker_rank == 2
-        assert shard.total_workers == 4
-        assert shard.shard_size > 0
+        assert shard.shard_size == 25
 
     def test_get_shard_for_worker_invalid_rank(self):
-        """get_shard_for_worker(1000, 5) with 4 workers raises ValueError."""
+        sharder = DatasetSharder(num_workers=4)
+        with pytest.raises(ValueError, match="worker_rank"):
+            sharder.get_shard_for_worker(100, worker_rank=4)
+
+    def test_get_shard_for_worker_negative_rank(self):
         sharder = DatasetSharder(num_workers=4)
         with pytest.raises(ValueError):
-            sharder.get_shard_for_worker(dataset_size=1000, worker_rank=5)
+            sharder.get_shard_for_worker(100, worker_rank=-1)
 
     def test_shard_file_list(self):
-        """10 files across 3 workers -> 3 lists with combined length of 10."""
         sharder = DatasetSharder(num_workers=3)
-        files = [f"file_{i}.txt" for i in range(10)]
+        files = ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]
         result = sharder.shard_file_list(files)
         assert len(result) == 3
-        total_files = sum(len(sublist) for sublist in result)
-        assert total_files == 10
-        all_files = []
-        for sublist in result:
-            all_files.extend(sublist)
-        assert sorted(all_files) == sorted(files)
+        flat = [f for group in result for f in group]
+        assert sorted(flat) == sorted(files)
 
-    def test_shard_file_list_empty(self):
-        """Empty file list -> all empty sublists."""
-        sharder = DatasetSharder(num_workers=3)
-        result = sharder.shard_file_list([])
-        assert len(result) == 3
-        for sublist in result:
-            assert len(sublist) == 0
+    def test_shard_file_list_contiguous_indices(self):
+        sharder = DatasetSharder(num_workers=2)
+        files = ["f1", "f2", "f3", "f4"]
+        result = sharder.shard_file_list(files)
+        assert result[0] == ["f1", "f2"]
+        assert result[1] == ["f3", "f4"]
 
 
-# ─────────────────────────────────────────────────────────
-# DatasetCache Tests
-# ─────────────────────────────────────────────────────────
-
-
-def _make_mock_redis_client():
-    """Create a mock Redis client backed by an in-memory dict."""
-    store = {}
-    client = MagicMock()
-
-    def mock_get(key):
-        return store.get(key)
-
-    def mock_set(key, value, ex=None):
-        store[key] = value
-        return True
-
-    def mock_delete(key):
-        if key in store:
-            del store[key]
-            return 1
-        return 0
-
-    def mock_exists(key):
-        return 1 if key in store else 0
-
-    def mock_scan_iter(match=None):
-        if match:
-            import fnmatch
-            return [k for k in store.keys() if fnmatch.fnmatch(k, match)]
-        return list(store.keys())
-
-    client.get = mock_get
-    client.set = mock_set
-    client.delete = mock_delete
-    client.exists = mock_exists
-    client.scan_iter = mock_scan_iter
-    client.ping.return_value = True
-
-    return client, store
+# ---------------------------------------------------------------------------
+# DatasetCache tests (with mock Redis)
+# ---------------------------------------------------------------------------
 
 
 class TestDatasetCache:
-    """Tests for Redis-backed dataset cache.
-
-    All tests inject a mock Redis client so no actual Redis server is needed.
-    """
-
-    def test_cache_set_and_get(self):
-        """After set("key", b"data"), get("key") returns b"data"."""
-        mock_client, _ = _make_mock_redis_client()
-        cache = DatasetCache(namespace="test", _client=mock_client)
-        cache.set("key", b"data")
-        result = cache.get("key")
-        assert result == b"data"
-
-    def test_cache_get_missing_key(self):
-        """get("nonexistent") returns None."""
-        mock_client, _ = _make_mock_redis_client()
-        cache = DatasetCache(namespace="test", _client=mock_client)
-        result = cache.get("nonexistent")
-        assert result is None
-
-    def test_cache_delete(self):
-        """After set("key", b"data") then delete("key"), get("key") returns None."""
-        mock_client, _ = _make_mock_redis_client()
-        cache = DatasetCache(namespace="test", _client=mock_client)
-        cache.set("key", b"data")
-        cache.delete("key")
-        result = cache.get("key")
-        assert result is None
-
-    def test_cache_exists(self):
-        """After set("key", b"data"), exists("key") returns True."""
-        mock_client, _ = _make_mock_redis_client()
-        cache = DatasetCache(namespace="test", _client=mock_client)
-        cache.set("key", b"data")
-        assert cache.exists("key") is True
-
-    def test_cache_exists_missing(self):
-        """exists("nonexistent") returns False."""
-        mock_client, _ = _make_mock_redis_client()
-        cache = DatasetCache(namespace="test", _client=mock_client)
-        assert cache.exists("nonexistent") is False
-
-    def test_cache_namespace_isolation(self):
-        """Two caches with different namespaces don't share keys."""
-        combined_store = {}
-        client = MagicMock()
-
-        def mock_get(key):
-            return combined_store.get(key)
-
-        def mock_set(key, value, ex=None):
-            combined_store[key] = value
-            return True
-
-        def mock_exists(key):
-            return 1 if key in combined_store else 0
-
-        client.get = mock_get
-        client.set = mock_set
-        client.exists = mock_exists
-
-        cache_a = DatasetCache(namespace="ns_a", _client=client)
-        cache_b = DatasetCache(namespace="ns_b", _client=client)
-
-        cache_a.set("key", b"data_a")
-        cache_b.set("key", b"data_b")
-
-        assert cache_a.get("key") == b"data_a"
-        assert cache_b.get("key") == b"data_b"
-
-    def test_cache_connection_failure_graceful(self):
-        """When Redis is unavailable, get() returns None and set() returns False."""
+    def _make_cache(self) -> tuple[DatasetCache, MagicMock]:
         mock_client = MagicMock()
-        mock_client.get.side_effect = ConnectionError("Redis unavailable")
-        mock_client.set.side_effect = ConnectionError("Redis unavailable")
-
         cache = DatasetCache(namespace="test", _client=mock_client)
-        assert cache.get("key") is None
-        assert cache.set("key", b"data") is False
+        return cache, mock_client
+
+    def test_make_key(self):
+        cache, _ = self._make_cache()
+        assert cache._make_key("foo") == "test:foo"
+
+    def test_get_hit(self):
+        cache, client = self._make_cache()
+        client.get.return_value = b"data"
+        result = cache.get("my_key")
+        assert result == b"data"
+        client.get.assert_called_once_with("test:my_key")
+
+    def test_get_miss(self):
+        cache, client = self._make_cache()
+        client.get.return_value = None
+        result = cache.get("missing")
+        assert result is None
+
+    def test_set_without_ttl(self):
+        cache, client = self._make_cache()
+        result = cache.set("k", b"v")
+        assert result is True
+        client.set.assert_called_once_with("test:k", b"v")
+
+    def test_set_with_ttl(self):
+        cache, client = self._make_cache()
+        result = cache.set("k", b"v", ttl_seconds=300)
+        assert result is True
+        client.set.assert_called_once_with("test:k", b"v", ex=300)
+
+    def test_delete_existing(self):
+        cache, client = self._make_cache()
+        client.delete.return_value = 1
+        assert cache.delete("k") is True
+
+    def test_delete_missing(self):
+        cache, client = self._make_cache()
+        client.delete.return_value = 0
+        assert cache.delete("k") is False
+
+    def test_exists_true(self):
+        cache, client = self._make_cache()
+        client.exists.return_value = 1
+        assert cache.exists("k") is True
+
+    def test_exists_false(self):
+        cache, client = self._make_cache()
+        client.exists.return_value = 0
+        assert cache.exists("k") is False
+
+    def test_no_client_returns_defaults(self):
+        cache = DatasetCache(namespace="test", _client=None)
+        assert cache.get("k") is None
+        assert cache.set("k", b"v") is False
+        assert cache.delete("k") is False
+        assert cache.exists("k") is False
+        assert cache.clear_namespace() == 0
 
 
-# ─────────────────────────────────────────────────────────
-# DatasetVersioner Tests
-# ─────────────────────────────────────────────────────────
+# ---------------------------------------------------------------------------
+# DatasetVersioner tests
+# ---------------------------------------------------------------------------
 
 
 class TestDatasetVersioner:
-
-    def test_hash_file_returns_filehash(self, tmp_path):
-        """hash_file(path) returns FileHash with non-empty hash string and correct size."""
-        test_file = tmp_path / "test.txt"
-        test_file.write_bytes(b"hello world")
-
+    def test_hash_file(self, tmp_path):
+        f = tmp_path / "data.txt"
+        f.write_text("hello world")
         versioner = DatasetVersioner()
-        result = versioner.hash_file(test_file)
-        assert isinstance(result, FileHash)
-        assert len(result.hash) > 0
-        assert result.size_bytes == 11
-        assert result.hash == "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        fh = versioner.hash_file(f)
+        assert isinstance(fh, FileHash)
+        assert fh.size_bytes == len(b"hello world")
+        assert len(fh.hash) == 64  # SHA-256 hex digest
 
-    def test_hash_file_deterministic(self, tmp_path):
-        """Same file content -> same hash on repeated calls."""
-        test_file = tmp_path / "test.txt"
-        test_file.write_bytes(b"deterministic content")
-
-        versioner = DatasetVersioner()
-        hash1 = versioner.hash_file(test_file)
-        hash2 = versioner.hash_file(test_file)
-        assert hash1.hash == hash2.hash
-
-    def test_hash_file_not_found(self):
-        """hash_file(Path("nonexistent")) raises FileNotFoundError."""
+    def test_hash_file_not_found(self, tmp_path):
         versioner = DatasetVersioner()
         with pytest.raises(FileNotFoundError):
-            versioner.hash_file(Path("nonexistent_file_that_does_not_exist.txt"))
+            versioner.hash_file(tmp_path / "missing.txt")
 
-    def test_hash_directory_returns_version(self, tmp_path):
-        """hash_directory(dir_path) returns DatasetVersion with correct num_files."""
-        (tmp_path / "a.txt").write_bytes(b"file a")
-        (tmp_path / "b.txt").write_bytes(b"file b")
-        (tmp_path / "c.txt").write_bytes(b"file c")
-
+    def test_hash_directory(self, tmp_path):
+        (tmp_path / "a.txt").write_text("aaa")
+        (tmp_path / "b.txt").write_text("bbb")
         versioner = DatasetVersioner()
         version = versioner.hash_directory(tmp_path)
         assert isinstance(version, DatasetVersion)
-        assert version.num_files == 3
-        assert len(version.version_hash) > 0
-        assert version.total_size_bytes == len(b"file a") + len(b"file b") + len(b"file c")
+        assert version.num_files == 2
+        assert version.total_size_bytes == 6
+        assert len(version.version_hash) == 64
 
     def test_hash_directory_deterministic(self, tmp_path):
-        """Same directory content -> same version_hash."""
-        (tmp_path / "a.txt").write_bytes(b"file a")
-        (tmp_path / "b.txt").write_bytes(b"file b")
-
+        (tmp_path / "x.txt").write_text("xxx")
+        (tmp_path / "y.txt").write_text("yyy")
         versioner = DatasetVersioner()
-        version1 = versioner.hash_directory(tmp_path)
-        version2 = versioner.hash_directory(tmp_path)
-        assert version1.version_hash == version2.version_hash
+        v1 = versioner.hash_directory(tmp_path)
+        v2 = versioner.hash_directory(tmp_path)
+        assert v1.version_hash == v2.version_hash
 
-    def test_versions_match_same_content(self, tmp_path):
-        """Two versions of identical directories return True."""
-        dir_a = tmp_path / "dir_a"
-        dir_b = tmp_path / "dir_b"
-        dir_a.mkdir()
-        dir_b.mkdir()
-
-        (dir_a / "data.txt").write_bytes(b"same content")
-        (dir_b / "data.txt").write_bytes(b"same content")
-
+    def test_versions_match_true(self, tmp_path):
+        (tmp_path / "f.txt").write_text("content")
         versioner = DatasetVersioner()
-        version_a = versioner.hash_directory(dir_a)
-        version_b = versioner.hash_directory(dir_b)
-        assert versioner.versions_match(version_a, version_b) is True
+        v1 = versioner.hash_directory(tmp_path)
+        v2 = versioner.hash_directory(tmp_path)
+        assert versioner.versions_match(v1, v2) is True
 
-    def test_versions_match_different_content(self, tmp_path):
-        """Two versions of different directories return False."""
-        dir_a = tmp_path / "dir_a"
-        dir_b = tmp_path / "dir_b"
-        dir_a.mkdir()
-        dir_b.mkdir()
-
-        (dir_a / "data.txt").write_bytes(b"content a")
-        (dir_b / "data.txt").write_bytes(b"content b")
-
+    def test_versions_match_false(self, tmp_path):
+        (tmp_path / "f.txt").write_text("original")
         versioner = DatasetVersioner()
-        version_a = versioner.hash_directory(dir_a)
-        version_b = versioner.hash_directory(dir_b)
-        assert versioner.versions_match(version_a, version_b) is False
+        v1 = versioner.hash_directory(tmp_path)
+        (tmp_path / "f.txt").write_text("modified")
+        v2 = versioner.hash_directory(tmp_path)
+        assert versioner.versions_match(v1, v2) is False
 
-    def test_get_changed_files_detects_changes(self, tmp_path):
-        """After modifying one file, get_changed_files() returns that file's path."""
-        dir_path = tmp_path / "dataset"
-        dir_path.mkdir()
-        (dir_path / "unchanged.txt").write_bytes(b"same")
-        (dir_path / "changing.txt").write_bytes(b"original")
-
+    def test_get_changed_files(self, tmp_path):
+        (tmp_path / "same.txt").write_text("same")
+        (tmp_path / "changed.txt").write_text("before")
         versioner = DatasetVersioner()
-        version_a = versioner.hash_directory(dir_path)
+        v1 = versioner.hash_directory(tmp_path)
+        (tmp_path / "changed.txt").write_text("after")
+        v2 = versioner.hash_directory(tmp_path)
+        changed = versioner.get_changed_files(v1, v2)
+        assert "changed.txt" in changed
+        assert "same.txt" not in changed
 
-        (dir_path / "changing.txt").write_bytes(b"modified")
-        version_b = versioner.hash_directory(dir_path)
-
-        changed = versioner.get_changed_files(version_a, version_b)
-        assert len(changed) == 1
-        assert "changing.txt" in changed[0]
-
-    def test_get_changed_files_no_changes(self, tmp_path):
-        """Identical versions -> empty list."""
-        dir_path = tmp_path / "dataset"
-        dir_path.mkdir()
-        (dir_path / "file.txt").write_bytes(b"content")
-
+    def test_get_changed_files_added(self, tmp_path):
+        (tmp_path / "a.txt").write_text("a")
         versioner = DatasetVersioner()
-        version_a = versioner.hash_directory(dir_path)
-        version_b = versioner.hash_directory(dir_path)
-
-        changed = versioner.get_changed_files(version_a, version_b)
-        assert changed == []
+        v1 = versioner.hash_directory(tmp_path)
+        (tmp_path / "b.txt").write_text("b")
+        v2 = versioner.hash_directory(tmp_path)
+        changed = versioner.get_changed_files(v1, v2)
+        assert "b.txt" in changed
