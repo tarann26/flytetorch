@@ -176,12 +176,16 @@ class TestModelComparator:
 
     def test_compute_significance_identical(self):
         comparator = ModelComparator(confidence_level=0.95)
-        p_value, is_sig = comparator.compute_significance([1.0], [1.0])
+        p_value, is_sig = comparator.compute_significance(
+            [1.0, 1.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0, 1.0]
+        )
         assert is_sig is False
 
     def test_compute_significance_different(self):
         comparator = ModelComparator(confidence_level=0.95)
-        p_value, is_sig = comparator.compute_significance([1.0], [100.0])
+        p_value, is_sig = comparator.compute_significance(
+            [1.0, 1.1, 0.9, 1.0, 1.1], [100.0, 99.5, 100.5, 100.0, 99.8]
+        )
         assert is_sig is True
 
 
