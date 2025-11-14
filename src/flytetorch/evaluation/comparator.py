@@ -183,5 +183,5 @@ class ModelComparator:
                 else:
                     p_value = 0.0
 
-        is_significant = p_value < alpha
-        return (p_value, is_significant)
+        is_significant = bool(p_value < alpha)
+        return (float(p_value), is_significant)
